@@ -69,6 +69,15 @@ struct TRepeater {
 	unsigned char band1;
 	unsigned char band2;
 	unsigned char band3;
+	unsigned int dtg;			// DTG network linked at start-up, 1 to 4, 0 = none
+};
+
+struct TDTG {
+	unsigned int n;				// number of the [DTG n] section
+	std::string name;
+	std::string address;
+	unsigned int port;
+	std::string password;
 };
 
 struct TircDDB {
@@ -160,6 +169,8 @@ public:
 	unsigned int getIrcDDBCount() const;
 	void getRepeater(unsigned int repeaterIndex, TRepeater& repeater) const;
 	unsigned int getRepeaterCount() const;
+	void getDTG(unsigned int dtgIndex, TDTG& dtg) const;
+	unsigned int getDTGCount() const;
 	void getLog(TLog& log) const;
 	void getMQTT(TMQTT& mqtt) const;
 	void getPaths(Tpaths & paths) const;
@@ -182,6 +193,7 @@ private:
 	bool loadGeneral(const CConfig& cfg);
 	bool loadIrcDDB(const CConfig& cfg);
 	bool loadRepeaters(const CConfig& cfg);
+	bool loadDTG(const CConfig& cfg);
 	bool loadLog(const CConfig& cfg);
 	bool loadMQTT(const CConfig& cfg);
 	bool loadPaths(const CConfig& cfg);
@@ -220,4 +232,5 @@ private:
 
 	std::vector<TRepeater*> m_repeaters;
 	std::vector<TircDDB*>   m_ircDDB;
+	std::vector<TDTG*>      m_dtg;
 };

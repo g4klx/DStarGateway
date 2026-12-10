@@ -26,6 +26,7 @@
 #include "DPlusHandler.h"
 #include "DStarDefines.h"
 #include "DCSHandler.h"
+#include "DTGHandler.h"
 #include "HeaderData.h"
 #include "DDHandler.h"
 #include "AMBEData.h"
@@ -650,9 +651,14 @@ void CRepeaterHandler::processRepeater(CHeaderData& header)
 	}
 #endif
 
+	// A module linked to a DTG network: the gateway keeps only its native commands
+	bool dtg = m_linkStatus == LS_LINKING_DTG || m_linkStatus == LS_LINKED_DTG;
+
 	// Reject simple cases
 	if (m_yourCall.substr(0,4) == ("CQCQ")) {
 		sendToOutgoing(header);
+		if (dtg)
+			CDTGHandler::writeHeader(this, header);
 		return;
 	}
 
@@ -690,6 +696,20 @@ void CRepeaterHandler::processRepeater(CHeaderData& header)
 	if (m_infoEnabled && m_yourCall == ("       V")) {
 		m_g2Status = G2_VERSION;
 		sendToOutgoing(header);
+		return;
+	}
+
+	// Linked to a DTG network: link (L) and unlink (U) commands stay with the gateway, everything
+	// else (numbers, callsigns, ...) goes to the network unchanged, YOUR call and flags included.
+	// No G2 routing on this module: the network decides what YOUR means.
+	if (dtg) {
+		std::string letter = string_right(m_yourCall, 1);
+		if (!m_restricted && (letter == "L" || letter == "U")) {
+			reflectorCommandHandler(m_yourCall, m_myCall1, "UR Call");
+			sendToOutgoing(header);
+		} else {
+			CDTGHandler::writeHeader(this, header);
+		}
 		return;
 	}
 
@@ -844,6 +864,9 @@ void CRepeaterHandler::processRepeater(CAMBEData& data)
 				m_repeaterId = 0x00U;
 
 			sendToOutgoing(data);
+
+			// Only the streams whose header went to the DTG network (same id)
+			CDTGHandler::writeAMBE(this, data);
 			break;
 
 		case G2_XBAND:
@@ -1052,6 +1075,8 @@ void CRepeaterHandler::processRepeater(CHeardData& heard)
 
 void CRepeaterHandler::processRepeater(CPollData& data)
 {
+	m_pollText = data.getData1();
+
 	if (!m_pollTimer.hasExpired())
 		return;
 
@@ -1142,7 +1167,8 @@ bool CRepeaterHandler::process(CHeaderData& header, DIRECTION, AUDIO_SOURCE sour
 		m_ccsHandler->writeHeader(header);
 #endif
 
-	if (source == AS_G2 || source == AS_INFO || source == AS_VERSION || source == AS_XBAND || source == AS_ECHO)
+	// Traffic from a DTG network goes to the repeater only, never on to other links
+	if (source == AS_G2 || source == AS_INFO || source == AS_VERSION || source == AS_XBAND || source == AS_ECHO || source == AS_DTG)
 		return true;
 
 	// Reset the slow data text collector, used for DCS text passing
@@ -1184,7 +1210,7 @@ bool CRepeaterHandler::process(CAMBEData& data, DIRECTION, AUDIO_SOURCE source)
 		m_ccsHandler->writeAMBE(data);
 #endif
 
-	if (source == AS_G2 || source == AS_INFO || source == AS_VERSION || source == AS_XBAND || source == AS_ECHO)
+	if (source == AS_G2 || source == AS_INFO || source == AS_VERSION || source == AS_XBAND || source == AS_ECHO || source == AS_DTG)
 		return true;
 
 	// Collect the text from the slow data for DCS
@@ -1390,6 +1416,7 @@ void CRepeaterHandler::clockInt(unsigned int ms)
 			CDExtraHandler::unlink(this);
 			CDPlusHandler::unlink(this);
 			CDCSHandler::unlink(this);
+			CDTGHandler::unlink(this);
 
 			m_linkStatus = LS_NONE;
 			m_linkRepeater.clear();
@@ -1402,8 +1429,8 @@ void CRepeaterHandler::clockInt(unsigned int ms)
 			// Relink if not linked or linked to the wrong reflector
 			LogInfo("Reconnect timer has expired, relinking %s to %s", m_rptCallsign.c_str(), m_linkStartup.c_str());
 
-			// Check for just a change of letter
-			if (m_linkStatus != LS_NONE) {
+			// Check for just a change of letter (reflectors only, not DTG networks)
+			if (m_linkStatus != LS_NONE && m_linkStatus != LS_LINKING_DTG && m_linkStatus != LS_LINKED_DTG && CDTGHandler::findNetwork(m_linkStartup).empty()) {
 				std::string oldCall = m_linkRepeater.substr(0,LONG_CALLSIGN_LENGTH - 1U);
 				std::string newCall = m_linkStartup.substr(0,LONG_CALLSIGN_LENGTH - 1U);
 
@@ -1473,6 +1500,7 @@ void CRepeaterHandler::clockInt(unsigned int ms)
 			CDExtraHandler::unlink(this);
 			CDPlusHandler::unlink(this);
 			CDCSHandler::unlink(this);
+			CDTGHandler::unlink(this);
 
 			linkInt("timer", m_linkStartup);
 		}
@@ -1644,6 +1672,14 @@ void CRepeaterHandler::linkUp(DSTAR_PROTOCOL protocol, const std::string& callsi
 		triggerInfo();
 	}
 
+	if (protocol == DP_DTG && m_linkStatus == LS_LINKING_DTG && callsign == m_linkRepeater) {
+		LogInfo("DTG link to %s established", callsign.c_str());
+		m_linkStatus = LS_LINKED_DTG;
+		writeLinkedTo(callsign);
+		writeJSONLinking(m_rptCallsign, "established", "dtg", m_linkRepeater);
+		triggerInfo();
+	}
+
 	if (protocol == DP_DCS && m_linkStatus == LS_LINKING_LOOPBACK) {
 		LogInfo("Loopback link to %s established", callsign.c_str());
 		m_linkStatus = LS_LINKED_LOOPBACK;
@@ -1678,6 +1714,9 @@ bool CRepeaterHandler::linkFailed(DSTAR_PROTOCOL protocol, const std::string& ca
 			case DP_DPLUS:
 				LogInfo("D-Plus link to %s has failed", callsign.c_str());
 				break;
+			case DP_DTG:
+				LogInfo("DTG link to %s has failed", callsign.c_str());
+				break;
 			default:
 				break;
 		}
@@ -1710,6 +1749,15 @@ bool CRepeaterHandler::linkFailed(DSTAR_PROTOCOL protocol, const std::string& ca
 			else
 				LogInfo("Loopback link to %s has failed", m_linkRepeater.c_str());
 			writeJSONFailed(m_rptCallsign, "timer");
+			m_linkRepeater.clear();
+			m_linkStatus = LS_NONE;
+			writeNotLinked();
+			triggerInfo();
+		}
+
+		if (protocol == DP_DTG && callsign == m_linkRepeater) {
+			LogInfo("DTG link to %s has been closed", m_linkRepeater.c_str());
+			writeJSONFailed(m_rptCallsign, "closed");
 			m_linkRepeater.clear();
 			m_linkStatus = LS_NONE;
 			writeNotLinked();
@@ -1781,6 +1829,24 @@ bool CRepeaterHandler::linkFailed(DSTAR_PROTOCOL protocol, const std::string& ca
 		}
 	}
 
+	if (protocol == DP_DTG) {
+		switch (m_linkStatus) {
+			case LS_LINKED_DTG:
+				LogInfo("DTG link to %s has failed, relinking", m_linkRepeater.c_str());
+				writeJSONRelinking(m_rptCallsign, "dtg", m_linkRepeater);
+				m_linkStatus = LS_LINKING_DTG;
+				writeLinkingTo(m_linkRepeater);
+				triggerInfo();
+				return true;
+
+			case LS_LINKING_DTG:
+				return true;
+
+			default:
+				return false;
+		}
+	}
+
 	return false;
 }
 
@@ -1815,6 +1881,39 @@ void CRepeaterHandler::linkRefused(DSTAR_PROTOCOL protocol, const std::string& c
 		writeIsBusy(callsign);
 		triggerInfo();
 	}
+
+	// DTG: login refused (not registered, wrong password, version), no automatic retry.
+	// The DTG handler shows the reason with dtgText().
+	if (protocol == DP_DTG && callsign == m_linkRepeater) {
+		LogInfo("DTG link to %s was refused", m_linkRepeater.c_str());
+		writeJSONFailed(m_rptCallsign, "refused");
+		m_linkRepeater.clear();
+		m_linkStatus = LS_NONE;
+		writeNotLinked();
+		triggerInfo();
+	}
+}
+
+// A short text from the DTG network (for example the selected talk group), or the reason of a
+// refused login: a temporary text on the repeater display. Icom repeaters don't show it.
+void CRepeaterHandler::getDTGInfo(CDTGStationInfo& info) const
+{
+	info.watchdog     = m_pollText;
+	info.frequency    = m_frequency;
+	info.offset       = m_offset;
+	info.range        = m_range;
+	info.agl          = m_agl;
+	info.latitude     = m_latitude;
+	info.longitude    = m_longitude;
+	info.description1 = m_description1;
+	info.description2 = m_description2;
+	info.url          = m_url;
+}
+
+void CRepeaterHandler::dtgText(const std::string& text)
+{
+	CTextData textData(text, m_address, m_port, true);
+	m_repeaterHandler->writeText(textData);
 }
 
 void CRepeaterHandler::link(RECONNECT reconnect, const std::string& reflector)
@@ -1850,6 +1949,7 @@ void CRepeaterHandler::link(RECONNECT reconnect, const std::string& reflector)
 		CDExtraHandler::unlink(this);
 		CDPlusHandler::unlink(this);
 		CDCSHandler::unlink(this);
+		CDTGHandler::unlink(this);
 
 		m_linkStatus = LS_NONE;
 		m_linkRepeater.clear();
@@ -1862,8 +1962,8 @@ void CRepeaterHandler::link(RECONNECT reconnect, const std::string& reflector)
 
 	LogInfo("Linking %s to %s", m_rptCallsign.c_str(), reflector.c_str());
 
-	// Check for just a change of letter
-	if (m_linkStatus != LS_NONE) {
+	// Check for just a change of letter (reflectors only, not DTG networks)
+	if (m_linkStatus != LS_NONE && m_linkStatus != LS_LINKING_DTG && m_linkStatus != LS_LINKED_DTG && CDTGHandler::findNetwork(reflector).empty()) {
 		std::string oldCall = m_linkRepeater.substr(0,LONG_CALLSIGN_LENGTH - 1U);
 		std::string newCall = reflector.substr(0,LONG_CALLSIGN_LENGTH - 1U);
 
@@ -1933,6 +2033,7 @@ void CRepeaterHandler::link(RECONNECT reconnect, const std::string& reflector)
 	CDExtraHandler::unlink(this);
 	CDPlusHandler::unlink(this);
 	CDCSHandler::unlink(this);
+	CDTGHandler::unlink(this);
 
 	linkInt("user", reflector);
 }
@@ -2126,6 +2227,7 @@ void CRepeaterHandler::reflectorCommandHandler(const std::string& callsign, cons
 		CDExtraHandler::unlink(this);
 		CDPlusHandler::unlink(this);
 		CDCSHandler::unlink(this);
+		CDTGHandler::unlink(this);
 
 		m_linkStatus = LS_NONE;
 		m_linkRepeater.clear();
@@ -2134,6 +2236,7 @@ void CRepeaterHandler::reflectorCommandHandler(const std::string& callsign, cons
 		triggerInfo();
 	} else if (letter == "L") {
 		std::string reflector;
+		std::string dtgNetwork = CDTGHandler::isLinkCommand(callsign);
 
 		// Handle the special case of "       L"
 		if (callsign == "       L") {
@@ -2141,6 +2244,9 @@ void CRepeaterHandler::reflectorCommandHandler(const std::string& callsign, cons
 				return;
 
 			reflector = m_linkStartup;
+		} else if (!dtgNetwork.empty()) {
+			// "NAME   L": a DTG network
+			reflector = dtgNetwork;
 		} else {
 			// Extract the callsign "1234567L" -> "123456 7"
 			reflector = callsign.substr(0,LONG_CALLSIGN_LENGTH - 2U);
@@ -2161,8 +2267,8 @@ void CRepeaterHandler::reflectorCommandHandler(const std::string& callsign, cons
 
 		LogInfo("Link command from %s to %s issued via %s by %s", m_rptCallsign.c_str(), reflector.c_str(), type.c_str(), user.c_str());
 
-		// Check for just a change of letter
-		if (m_linkStatus != LS_NONE) {
+		// Check for just a change of letter (reflectors only, not DTG networks)
+		if (m_linkStatus != LS_NONE && m_linkStatus != LS_LINKING_DTG && m_linkStatus != LS_LINKED_DTG && CDTGHandler::findNetwork(reflector).empty()) {
 			std::string oldCall = m_linkRepeater.substr(0,LONG_CALLSIGN_LENGTH - 1U);
 			std::string newCall = reflector.substr(0,LONG_CALLSIGN_LENGTH - 1U);
 
@@ -2232,6 +2338,7 @@ void CRepeaterHandler::reflectorCommandHandler(const std::string& callsign, cons
 		CDExtraHandler::unlink(this);
 		CDPlusHandler::unlink(this);
 		CDCSHandler::unlink(this);
+		CDTGHandler::unlink(this);
 
 		linkInt("user", reflector);
 	}
@@ -2249,6 +2356,26 @@ static void writeJSONLink(const std::string& repeater, const std::string& reason
 
 void CRepeaterHandler::linkInt(const std::string& reason, const std::string& callsign)
 {
+	// A DTG network: declared in the configuration, not looked up in the host files or ircDDB
+	std::string network = CDTGHandler::findNetwork(callsign);
+	if (!network.empty()) {
+		m_linkRepeater = network;
+		m_linkGateway.clear();
+		writeJSONLink(m_rptCallsign, reason, "dtg", m_linkRepeater);
+
+		m_linkStatus = LS_LINKING_DTG;
+		if (CDTGHandler::link(this, m_rptCallsign, m_linkRepeater)) {
+			writeLinkingTo(m_linkRepeater);
+		} else {
+			m_linkStatus = LS_NONE;
+			m_linkRepeater.clear();
+			writeNotLinked();
+		}
+
+		triggerInfo();
+		return;
+	}
+
 	// Find the repeater to link to
 	CRepeaterData* data = m_cache->findRepeater(callsign);
 
@@ -2436,6 +2563,12 @@ void CRepeaterHandler::startupInt()
 	// Link to a startup reflector/repeater
 	if (m_linkAtStartup && !m_linkStartup.empty()) {
 		LogInfo("Linking %s at startup to %s", m_rptCallsign.c_str(), m_linkStartup.c_str());
+
+		// DTG=n in the configuration
+		if (!CDTGHandler::findNetwork(m_linkStartup).empty()) {
+			linkInt("startup", m_linkStartup);
+			return;
+		}
 
 		// Find the repeater to link to
 		CRepeaterData* data = m_cache->findRepeater(m_linkStartup);
@@ -3028,7 +3161,8 @@ void CRepeaterHandler::suspendLinks()
 	if (m_linkStatus == LS_LINKING_DCS      || m_linkStatus == LS_LINKED_DCS    ||
         m_linkStatus == LS_LINKING_DEXTRA   || m_linkStatus == LS_LINKED_DEXTRA ||
 	    m_linkStatus == LS_LINKING_DPLUS    || m_linkStatus == LS_LINKED_DPLUS  ||
-		m_linkStatus == LS_LINKING_LOOPBACK || m_linkStatus == LS_LINKED_LOOPBACK) {
+		m_linkStatus == LS_LINKING_LOOPBACK || m_linkStatus == LS_LINKED_LOOPBACK ||
+		m_linkStatus == LS_LINKING_DTG      || m_linkStatus == LS_LINKED_DTG) {
 		m_lastReflector = m_linkRepeater;
 		boost::trim(m_lastReflector);
 	}
@@ -3036,6 +3170,7 @@ void CRepeaterHandler::suspendLinks()
 	CDPlusHandler::unlink(this);
 	CDExtraHandler::unlink(this);
 	CDCSHandler::unlink(this);
+	CDTGHandler::unlink(this);
 
 	m_linkStatus = LS_NONE;
 	m_linkRepeater.clear();

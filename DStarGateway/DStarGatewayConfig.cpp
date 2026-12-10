@@ -18,7 +18,9 @@
  *   Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
  */
 
+#include <algorithm>
 #include <string>
+#include <boost/algorithm/string.hpp>
 #include <sstream>
 #include <iostream>
 
@@ -63,6 +65,7 @@ bool CDStarGatewayConfig::load()
 		ret = loadGeneral(cfg) && ret;
 		ret = loadIrcDDB(cfg) && ret;
 		ret = loadRepeaters(cfg) && ret;
+		ret = loadDTG(cfg) && ret;
 		ret = loadPaths(cfg) && ret;
 		ret = loadHostsFiles(cfg) && ret;
 		ret = loadLog(cfg) && ret;
@@ -267,6 +270,7 @@ bool CDStarGatewayConfig::loadRepeaters(const CConfig& cfg)
 		ret = cfg.getValue(section, "Band1", repeater->band1, 0, 255, 0) && ret;
 		ret = cfg.getValue(section, "Band2", repeater->band2, 0, 255, 0) && ret;
 		ret = cfg.getValue(section, "Band3", repeater->band3, 0, 255, 0) && ret;
+		ret = cfg.getValue(section, "DTG", repeater->dtg, 0U, 4U, 0U) && ret;
 
 		if (ret)
 			m_repeaters.push_back(repeater);
@@ -280,6 +284,37 @@ bool CDStarGatewayConfig::loadRepeaters(const CConfig& cfg)
 	}
 
 	return true;
+}
+
+// DTG networks (D-Star TalkGroup link), see DTG.md
+bool CDStarGatewayConfig::loadDTG(const CConfig& cfg)
+{
+	bool ret = true;
+	for (unsigned int i = 0U; i < 4U; i++) {
+		std::string section = CStringUtils::string_format("DTG %u", i + 1U);
+		bool dtgEnabled;
+
+		ret = cfg.getValue(section, "Enabled", dtgEnabled, false) && ret;
+		if (!dtgEnabled)
+			continue;
+
+		TDTG* dtg = new TDTG;
+		dtg->n = i + 1U;
+		ret = cfg.getValue(section, "Name", dtg->name, 1, LONG_CALLSIGN_LENGTH - 1U, "") && ret;
+		ret = cfg.getValue(section, "Address", dtg->address, 1, 1024, "") && ret;
+		ret = cfg.getValue(section, "Port", dtg->port, 1U, 65535U, 30071U) && ret;
+		ret = cfg.getValue(section, "Password", dtg->password, 1, 1024, "") && ret;
+
+		// The name is typed in the YOUR call field, compare it as a callsign
+		boost::to_upper(dtg->name);
+
+		if (ret)
+			m_dtg.push_back(dtg);
+		else
+			delete dtg;
+	}
+
+	return ret;
 }
 
 bool CDStarGatewayConfig::loadIrcDDB(const CConfig& cfg)
@@ -406,6 +441,12 @@ CDStarGatewayConfig::~CDStarGatewayConfig()
 		delete m_ircDDB.back();
 		m_ircDDB.pop_back();
 	}
+
+	while(m_dtg.size()) {
+		std::fill(m_dtg.back()->password.begin(), m_dtg.back()->password.end(), '\0');
+		delete m_dtg.back();
+		m_dtg.pop_back();
+	}
 }
 
 void CDStarGatewayConfig::getGeneral(TGeneral& general) const
@@ -421,6 +462,16 @@ void CDStarGatewayConfig::getIrcDDB(unsigned int ircddb, TircDDB& ircDDB) const
 unsigned int CDStarGatewayConfig::getRepeaterCount() const
 {
 	return m_repeaters.size();
+}
+
+void CDStarGatewayConfig::getDTG(unsigned int dtgIndex, TDTG& dtg) const
+{
+	dtg = *(m_dtg[dtgIndex]);
+}
+
+unsigned int CDStarGatewayConfig::getDTGCount() const
+{
+	return m_dtg.size();
 }
 
 unsigned int CDStarGatewayConfig::getIrcDDBCount() const
