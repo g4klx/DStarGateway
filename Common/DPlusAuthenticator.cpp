@@ -193,8 +193,7 @@ bool CDPlusAuthenticator::authenticate(const std::string& callsign, const std::s
 				if (name.substr(0, 3) == "REF")
 					LogInfo("D-Plus: %s\t%s", name.c_str(), address.c_str());
 
-				name += "        ";
-				name = name.substr(LONG_CALLSIGN_LENGTH - 1U);
+				name.resize(LONG_CALLSIGN_LENGTH - 1U, ' ');
 				name += "G";
 				m_cache->updateGateway(name, address, DP_DPLUS, false, true);
 			}
