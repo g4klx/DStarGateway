@@ -23,6 +23,7 @@
 #include <string>
 #include <iostream>
 #include <vector>
+#include <algorithm>
 #include <signal.h>
 #include <exception>
 #include <cassert>
@@ -48,6 +49,7 @@
 #include "APRSISHandlerThread.h"
 #include "DummyAPRSHandlerThread.h"
 #include "HostsFilesManager.h"
+#include "DTGHandler.h"
 
 // In Log.cpp
 extern CMQTTConnection* m_mqtt;
@@ -277,6 +279,20 @@ bool CDStarGatewayApp::createThread()
 	TDRats drats;
 	m_config->getDRats(drats);
 
+	// DTG networks, before the repeaters that link to them at start-up
+	CDTGHandler::setSoftware("DStarGW " + VERSION);
+	CDTGHandler::setGatewayType(generalConfig.type);
+	CDTGHandler::setVersionInfo("linux_" + PRODUCT_NAME + "-" + VERSION);	// as on ircDDB
+	for (unsigned int i = 0U; i < m_config->getDTGCount(); i++) {
+		TDTG dtgConfig;
+		m_config->getDTG(i, dtgConfig);
+		if (CDTGHandler::addNetwork(dtgConfig.n, dtgConfig.name, dtgConfig.address, dtgConfig.port, dtgConfig.password))
+			LogInfo("DTG network %u: %s at %s:%u", dtgConfig.n, dtgConfig.name.c_str(), dtgConfig.address.c_str(), dtgConfig.port);
+		else
+			LogError("DTG network %u (%s) is not valid, ignoring", dtgConfig.n, dtgConfig.name.c_str());
+		std::fill(dtgConfig.password.begin(), dtgConfig.password.end(), '\0');
+	}
+
 	// Setup the repeaters
 	bool ddEnabled = false;
 	bool atLeastOneRepeater = false;
@@ -289,6 +305,18 @@ bool CDStarGatewayApp::createThread()
 		if(repeaterProtocolHandler == nullptr)
 			continue;
 		atLeastOneRepeater = true;
+
+		// DTG=n: link to DTG network n at start-up, in place of a reflector
+		if (rptrConfig.dtg > 0U) {
+			std::string network = CDTGHandler::getNetwork(rptrConfig.dtg);
+			if (!network.empty()) {
+				rptrConfig.reflector = network;
+				rptrConfig.reflectorAtStartup = true;
+			} else {
+				LogError("Repeater %s %s: DTG=%u but DTG network %u is not enabled", rptrConfig.callsign.c_str(), rptrConfig.band.c_str(), rptrConfig.dtg, rptrConfig.dtg);
+			}
+		}
+
 		m_thread->addRepeater(rptrConfig.callsign,
 								rptrConfig.band,
 								rptrConfig.address,

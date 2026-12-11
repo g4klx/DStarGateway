@@ -41,6 +41,7 @@
 #include "CCSHandler.h"
 #endif
 #include "StatusData.h"
+#include "DTGHandler.h"
 #include "APRSHandler.h"
 #include "HeardData.h"
 #include "AudioUnit.h"
@@ -134,6 +135,9 @@ public:
 
 	virtual void readAPRSFrame(CAPRSFrame& frame);
 
+	void dtgText(const std::string& text);
+	void getDTGInfo(CDTGStationInfo& info) const;
+
 protected:
 	CRepeaterHandler(const std::string& callsign, const std::string& band, const std::string& address, unsigned int port, HW_TYPE hwType, const std::string& reflector, bool atStartup, RECONNECT reconnect, bool dratsEnabled, double frequency, double offset, double range, double latitude, double longitude, double agl, const std::string& description1, const std::string& description2, const std::string& url, IRepeaterProtocolHandler* handler, unsigned char band1, unsigned char band2, unsigned char band3);
 
@@ -190,6 +194,7 @@ private:
 	std::string                  m_description1;
 	std::string                  m_description2;
 	std::string                  m_url;
+	std::string                  m_pollText;		// last poll text (watchdog): "mmdvm-<version>", "icom_rp2c"
 	unsigned char             m_band1;
 	unsigned char             m_band2;
 	unsigned char             m_band3;

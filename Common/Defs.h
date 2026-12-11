@@ -190,7 +190,9 @@ enum LINK_STATUS {
 	LS_LINKED_DPLUS,
 	LS_LINKED_DCS,
 	LS_LINKED_CCS,
-	LS_INIT
+	LS_INIT,
+	LS_LINKING_DTG,		// after the existing states, their values don't change
+	LS_LINKED_DTG
 };
 
 enum SLOWDATA_STATE {
