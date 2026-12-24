@@ -42,6 +42,7 @@
 #include "HeaderData.h"
 #include "StatusData.h"
 #include "DCSHandler.h"
+#include "DTGHandler.h"
 #include "DDHandler.h"
 #include "G2Handler.h"
 #include "HeardData.h"
@@ -117,6 +118,7 @@ m_restrictList(nullptr)
 	CDExtraHandler::initialise(MAX_DEXTRA_LINKS);
 	CDPlusHandler::initialise(MAX_DPLUS_LINKS);
 	CDCSHandler::initialise(MAX_DCS_LINKS);
+	CDTGHandler::initialise(MAX_REPEATERS * 2U);	// room for links still disconnecting
 	CRepeaterHandler::initialise(MAX_REPEATERS);
 #ifdef USE_STARNET
 	CStarNetHandler::initialise(MAX_STARNETS, m_name);
@@ -302,6 +304,7 @@ void* CDStarGatewayThread::Entry()
 			processDExtra();
 			processDPlus();
 			processDCS();
+			CDTGHandler::process();
 			processG2();
 #ifdef USE_CCS
 			CCCSHandler::process();
@@ -318,6 +321,7 @@ void* CDStarGatewayThread::Entry()
 			CDExtraHandler::clock(ms);
 			CDPlusHandler::clock(ms);
 			CDCSHandler::clock(ms);
+			CDTGHandler::clock(ms);
 #ifdef USE_STARNET
 			CStarNetHandler::clock(ms);
 #endif
@@ -358,6 +362,7 @@ void* CDStarGatewayThread::Entry()
 	CDExtraHandler::unlink();
 	CDPlusHandler::unlink();
 	CDCSHandler::unlink();
+	CDTGHandler::unlink();
 #ifdef USE_CSS
 	CCCSHandler::disconnect();
 #endif
@@ -414,6 +419,7 @@ void* CDStarGatewayThread::Entry()
 	CDExtraHandler::finalise();
 	CDPlusHandler::finalise();
 	CDCSHandler::finalise();
+	CDTGHandler::finalise();
 	CRepeaterHandler::finalise();
 #ifdef USE_STARNET
 	CStarNetHandler::finalise();

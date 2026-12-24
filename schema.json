@@ -4,7 +4,7 @@
 		"reflector": {"type": "string"},
 		"callsign" : {"type": "string"},
 		"action": {"type": "string", "enum": ["linking", "unlinked", "failed", "relinking"]},
-		"protocol": {"type": "string", "enum": ["dcs", "dextra", "dplus", "ccs", "loopback"]},
+		"protocol": {"type": "string", "enum": ["dcs", "dextra", "dplus", "ccs", "loopback", "dtg"]},
 		"reason": {"type": "string", "enum": ["user", "timer", "remote", "startup", "refused", "established"]}
 	},
 
